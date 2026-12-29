@@ -1,0 +1,27 @@
+# Fork (upstream c343613) equivalent of:
+#   performance_tests/configs/quality_s1_waymo002_sh2_dense30k_50000.yaml
+# Only the two quality hyper-parameters differ from S1 full 50K:
+#   model.gaussian.sh_degree: 1 -> 2
+#   optim.densify_until_iter: 25000 -> 30000
+parent_cfg: configs/example/waymo_train_002.yaml
+exp_name: quality_s1_waymo002_sh2_dense30k_50000
+resume: false
+to_cuda: false
+resolution_scales: [1]
+
+data:
+  split_train: -1
+  split_test: 10
+
+model:
+  gaussian:
+    sh_degree: 2
+
+train:
+  iterations: 50000
+  test_iterations: [7000, 30000, 50000]
+  save_iterations: [50000]
+  checkpoint_iterations: [7000, 30000, 50000]
+
+optim:
+  densify_until_iter: 30000
