@@ -1,0 +1,18 @@
+# Fork (upstream c343613) equivalent of:
+#   performance_tests/configs/s0_waymo002_smoke_1000.yaml
+parent_cfg: configs/example/waymo_train_002.yaml
+exp_name: s0_waymo002_smoke_1000
+resume: false
+to_cuda: false
+resolution_scales: [1]
+
+train:
+  iterations: 1000
+  test_iterations: [1000]
+  save_iterations: [1000]
+  checkpoint_iterations: [500, 1000]
+
+optim:
+  position_lr_max_steps: 1000
+  track_position_max_steps: 1000
+  track_rotation_max_steps: 1000
