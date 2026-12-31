@@ -11,9 +11,6 @@
 
 #include "forward.h"
 #include "auxiliary.h"
-#include <cooperative_groups.h>
-#include <cooperative_groups/reduce.h>
-namespace cg = cooperative_groups;
 
 // Forward method for converting the input spherical harmonics
 // coefficients of each Gaussian to a simple RGB color.
@@ -349,6 +346,7 @@ renderCUDA(
 	const float* __restrict__ semantics,
 	const float4* __restrict__ conic_opacity,
 	float* __restrict__ out_alpha,
+	float* __restrict__ final_T,
 	uint32_t* __restrict__ n_contrib,
 	const float* __restrict__ bg_color,
 	float* __restrict__ out_color,
@@ -461,7 +459,9 @@ renderCUDA(
 		n_contrib[pix_id] = last_contributor;
 		for (int ch = 0; ch < CHANNELS; ch++)
 			out_color[ch * H * W + pix_id] = C[ch] + T * bg_color[ch];
-		out_alpha[pix_id] = weight; //1 - T;
+		out_alpha[pix_id] = weight;
+		// Reverse blending needs T even when accumulated opacity rounds to one.
+		final_T[pix_id] = T;
 		out_depth[pix_id] = D;
 	}
 }
@@ -477,13 +477,14 @@ void FORWARD::render(
 	const float* semantics,
 	const float4* conic_opacity,
 	float* out_alpha,
+	float* final_T,
 	uint32_t* n_contrib,
 	const float* bg_color,
 	float* out_color,
 	float* out_depth,
 	float* out_semantic)
 {
-	renderCUDA<NUM_CHANNELS> << <grid, block >> > (
+	renderCUDA<NUM_CHANNELS><<<grid, block>>>(
 		ranges,
 		point_list,
 		W, H, S,
@@ -493,6 +494,7 @@ void FORWARD::render(
 		semantics,
 		conic_opacity,
 		out_alpha,
+		final_T,
 		n_contrib,
 		bg_color,
 		out_color,
@@ -526,7 +528,7 @@ void FORWARD::preprocess(int P, int D, int M,
 	uint32_t* tiles_touched,
 	bool prefiltered)
 {
-	preprocessCUDA<NUM_CHANNELS> << <(P + 255) / 256, 256 >> > (
+	preprocessCUDA<NUM_CHANNELS><<<(P + 255) / 256, 256>>>(
 		P, D, M,
 		means3D,
 		scales,
@@ -574,7 +576,7 @@ void FORWARD::filter_preprocess(int P, int M,
 	bool prefiltered)
 {
 
-	filter_preprocessCUDA<NUM_CHANNELS> << <(P + 255) / 256, 256 >> > (
+	filter_preprocessCUDA<NUM_CHANNELS><<<(P + 255) / 256, 256>>>(
 		P, M,
 		means3D,
 		scales,

@@ -11,9 +11,6 @@
 
 #include "backward.h"
 #include "auxiliary.h"
-#include <cooperative_groups.h>
-#include <cooperative_groups/reduce.h>
-namespace cg = cooperative_groups;
 
 // Backward pass for conversion of spherical harmonics to RGB for
 // each Gaussian.
@@ -424,7 +421,7 @@ renderCUDA(
 	const float* __restrict__ colors,
 	const float* __restrict__ depths,
 	const float* __restrict__ semantics,
-	const float* __restrict__ alphas,
+	const float* __restrict__ final_Ts,
 	const uint32_t* __restrict__ n_contrib,
 	const float* __restrict__ dL_dpixels,
 	const float* __restrict__ dL_dpixel_depths,
@@ -465,7 +462,7 @@ renderCUDA(
 
 	// In the forward, we stored the final value for T, the
 	// product of all (1 - alpha) factors. 
-	const float T_final = inside ? (1 - alphas[pix_id]) : 0;
+	const float T_final = inside ? final_Ts[pix_id] : 0;
 	float T = T_final;
 
 	// We start from the back. The ID of the last contributing
@@ -669,7 +666,7 @@ void BACKWARD::preprocess(
 	// Somewhat long, thus it is its own kernel rather than being part of 
 	// "preprocess". When done, loss gradient w.r.t. 3D means has been
 	// modified and gradient w.r.t. 3D covariance matrix has been computed.	
-	computeCov2DCUDA << <(P + 255) / 256, 256 >> > (
+	computeCov2DCUDA<<<(P + 255) / 256, 256>>>(
 		P,
 		means3D,
 		radii,
@@ -686,7 +683,7 @@ void BACKWARD::preprocess(
 	// Propagate gradients for remaining steps: finish 3D mean gradients,
 	// propagate color gradients to SH (if desireD), propagate 3D covariance
 	// matrix gradients to scale and rotation.
-	preprocessCUDA<NUM_CHANNELS> << < (P + 255) / 256, 256 >> > (
+	preprocessCUDA<NUM_CHANNELS><<<(P + 255) / 256, 256>>>(
 		P, D, M,
 		(float3*)means3D,
 		radii,
@@ -719,7 +716,7 @@ void BACKWARD::render(
 	const float* colors,
 	const float* depths,
 	const float* semantics,
-	const float* alphas,
+	const float* final_Ts,
 	const uint32_t* n_contrib,
 	const float* dL_dpixels,
 	const float* dL_dpixel_depths,
@@ -732,7 +729,7 @@ void BACKWARD::render(
 	float* dL_ddepths,
 	float* dL_dsemantics)
 {
-	renderCUDA<NUM_CHANNELS, NUM_CLASSES> << <grid, block >> >(
+	renderCUDA<NUM_CHANNELS, NUM_CLASSES><<<grid, block>>>(
 		ranges,
 		point_list,
 		W, H, S,
@@ -742,7 +739,7 @@ void BACKWARD::render(
 		colors,
 		depths,
 		semantics,
-		alphas,
+		final_Ts,
 		n_contrib,
 		dL_dpixels,
 		dL_dpixel_depths,

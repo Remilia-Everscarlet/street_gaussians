@@ -9,9 +9,23 @@
 # For inquiries contact  george.drettakis@inria.fr
 #
 
-from setuptools import setup
-from torch.utils.cpp_extension import CUDAExtension, BuildExtension
 import os
+
+from setuptools import setup
+from torch.utils.cpp_extension import (
+    BuildExtension, CppExtension, CUDAExtension, IS_HIP_EXTENSION, ROCM_HOME,
+)
+
+extension = CUDAExtension
+options = {}
+if IS_HIP_EXTENSION:
+    # Compile the shared .cu files directly with hipcc, without in-place hipify.
+    extension = CppExtension
+    options = {
+        "include_dirs": [os.path.join(ROCM_HOME, "include")],
+        "library_dirs": [os.path.join(ROCM_HOME, "lib")],
+        "libraries": ["amdhip64", "c10_hip", "torch_hip"],
+    }
 
 cxx_compiler_flags = []
 
@@ -21,15 +35,12 @@ if os.name == 'nt':
 setup(
     name="simple_knn",
     ext_modules=[
-        CUDAExtension(
+        extension(
             name="simple_knn._C",
-            sources=[
-            "spatial.cu", 
-            "simple_knn.cu",
-            "ext.cpp"],
-            extra_compile_args={"nvcc": [], "cxx": cxx_compiler_flags})
-        ],
-    cmdclass={
-        'build_ext': BuildExtension
-    }
+            sources=["spatial.cu", "simple_knn.cu", "ext.cpp"],
+            extra_compile_args={"nvcc": [], "cxx": cxx_compiler_flags},
+            **options,
+        )
+    ],
+    cmdclass={"build_ext": BuildExtension},
 )

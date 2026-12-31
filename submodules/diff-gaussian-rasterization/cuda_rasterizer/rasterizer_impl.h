@@ -14,7 +14,7 @@
 #include <iostream>
 #include <vector>
 #include "rasterizer.h"
-#include <cuda_runtime_api.h>
+#include "gpu_compat.h"
 
 namespace CudaRasterizer
 {
@@ -47,6 +47,7 @@ namespace CudaRasterizer
 	{
 		uint2* ranges;
 		uint32_t* n_contrib;
+		float* final_T;
 
 		static ImageState fromChunk(char*& chunk, size_t N);
 	};

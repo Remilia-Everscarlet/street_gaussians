@@ -13,6 +13,7 @@
 #define CUDA_RASTERIZER_AUXILIARY_H_INCLUDED
 
 #include "config.h"
+#include "gpu_compat.h"
 #include "stdio.h"
 
 #define BLOCK_SIZE (BLOCK_X * BLOCK_Y)
@@ -156,7 +157,7 @@ __forceinline__ __device__ bool in_frustum(int idx,
 		if (prefiltered)
 		{
 			printf("Point is filtered although prefiltered is set. This shouldn't happen!");
-			__trap();
+			DGR_TRAP();
 		}
 		return false;
 	}

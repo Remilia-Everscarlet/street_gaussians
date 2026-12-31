@@ -12,10 +12,7 @@
 #ifndef CUDA_RASTERIZER_FORWARD_H_INCLUDED
 #define CUDA_RASTERIZER_FORWARD_H_INCLUDED
 
-#include <cuda.h>
-#include "cuda_runtime.h"
-#include "device_launch_parameters.h"
-#define GLM_FORCE_CUDA
+#include "gpu_compat.h"
 #include <glm/glm.hpp>
 
 namespace FORWARD
@@ -59,6 +56,7 @@ namespace FORWARD
 		const float* semantics,
 		const float4* conic_opacity,
 		float* out_alpha,
+		float* final_T,
 		uint32_t* n_contrib,
 		const float* bg_color,
 		float* out_color,

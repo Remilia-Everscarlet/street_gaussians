@@ -10,6 +10,11 @@
 https://github.com/user-attachments/assets/f28a64bd-9932-4447-b710-9254ae5ed56f
 
 ### Installation
+
+For AMD GPUs, follow the [ROCm build and Waymo 002 training guide](AMD_W7900_运行说明.md).
+The bundled rasterizer adapts [the HIP port at b9348d6](https://github.com/zhanghuiyulo/diff-gaussian-rasterization/commit/b9348d66fb8c61f79a6099a010dedf2d064eef6b)
+to the Street Gaussians interface. The environment instructions below target CUDA.
+
 <details> <summary>Clone this repository</summary>
 
 ```

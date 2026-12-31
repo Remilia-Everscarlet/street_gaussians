@@ -81,7 +81,8 @@ def get_expon_lr_func(
             delay_rate = 1.0
         t = np.clip(step / max_steps, 0, 1)
         log_lerp = np.exp(np.log(lr_init) * (1 - t) + np.log(lr_final) * t)
-        return delay_rate * log_lerp
+        # Keep optimizer checkpoints loadable with PyTorch's weights-only reader.
+        return float(delay_rate * log_lerp)
 
     return helper
 

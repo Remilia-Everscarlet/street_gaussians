@@ -1,0 +1,25 @@
+# Waymo training and evaluation on Linux, Python 3.11.
+# Install ROCm PyTorch and torchvision before these dependencies.
+setuptools==78.1.0
+wheel
+ninja
+numpy==1.26.4
+scipy==1.15.3
+scikit-learn
+opencv-python-headless==4.11.0.86
+open3d-cpu==0.19.0
+pycolmap==3.11.1
+plyfile==1.1.2
+protobuf==3.20.3
+tensorboard==2.17.1
+pillow<12
+matplotlib<3.10
+imgviz==1.7.6
+imageio
+imageio-ffmpeg
+# Install roma==1.8.1 separately with --no-deps to keep the existing GPU runtime.
+pyyaml
+bidict
+ipdb
+termcolor
+tqdm

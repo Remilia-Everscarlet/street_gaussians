@@ -12,10 +12,7 @@
 #ifndef CUDA_RASTERIZER_BACKWARD_H_INCLUDED
 #define CUDA_RASTERIZER_BACKWARD_H_INCLUDED
 
-#include <cuda.h>
-#include "cuda_runtime.h"
-#include "device_launch_parameters.h"
-#define GLM_FORCE_CUDA
+#include "gpu_compat.h"
 #include <glm/glm.hpp>
 
 namespace BACKWARD
@@ -31,7 +28,7 @@ namespace BACKWARD
 		const float* colors,
 		const float* depths,
 		const float* semantics,
-		const float* alphas,
+		const float* final_Ts,
 		const uint32_t* n_contrib,
 		const float* dL_dpixels,
 		const float* dL_dpixel_depths,

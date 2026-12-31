@@ -4,12 +4,24 @@ import numpy as np
 import imageio
 import os
 import cv2
-import nvdiffrast.torch as dr 
+from lib.utils.sky_texture import cube_to_dir
 from lib.config import cfg
 from lib.utils.camera_utils import Camera
 from lib.utils.graphics_utils import get_rays_torch
 from lib.utils.general_utils import get_expon_lr_func
 from sklearn.cluster import KMeans
+
+if torch.version.hip:
+    from lib.utils.sky_texture import sample_cubemap, sample_latlong
+else:
+    import nvdiffrast.torch as dr
+
+    def sample_cubemap(cubemap, rays):
+        return dr.texture(cubemap[None], rays[None].contiguous(), filter_mode='linear', boundary_mode='cube')[0]
+
+    def sample_latlong(texture, uv):
+        return dr.texture(texture[None], uv[None], filter_mode='linear')[0]
+
 
 class SkyCubeMap(nn.Module):
     def __init__(self):
@@ -96,9 +108,8 @@ class SkyCubeMap(nn.Module):
             _, rays_d = get_rays_torch(H, W, K, R, T, perturb=False)
         
         if mask is None:
-            sky_color = dr.texture(self.sky_cube_map[None, ...], rays_d[None, ...],
-                               filter_mode='linear', boundary_mode='cube')
-            sky_color = sky_color[0].permute(2, 0, 1).clamp(0., 1.) # [3, H, W]
+            sky_color = sample_cubemap(self.sky_cube_map, rays_d)
+            sky_color = sky_color.permute(2, 0, 1).clamp(0., 1.) # [3, H, W]
         else:
             if cfg.mode == 'train':
                 if self.cfg.white_background:
@@ -114,10 +125,7 @@ class SkyCubeMap(nn.Module):
 
             if mask.sum() > 0:
                 rays_d = rays_d[mask] # [N, 3]
-                sky_color_mask = dr.texture(self.sky_cube_map[None, ...], rays_d[None, None, ...],
-                                filter_mode='linear', boundary_mode='cube')
-                sky_color_mask = sky_color_mask.squeeze(0).squeeze(0)                 
-                sky_color[mask] = sky_color_mask
+                sky_color[mask] = sample_cubemap(self.sky_cube_map, rays_d[None])[0]
             sky_color = sky_color.permute(2, 0, 1).clamp(0., 1.) # [3, H, W]
                 
         return sky_color
@@ -151,15 +159,6 @@ def length(x: torch.Tensor, eps: float =1e-20) -> torch.Tensor:
 def safe_normalize(x: torch.Tensor, eps: float =1e-20) -> torch.Tensor:
     return x / length(x, eps)
 
-def cube_to_dir(s, x, y):
-    if s == 0:   rx, ry, rz = torch.ones_like(x), -y, -x
-    elif s == 1: rx, ry, rz = -torch.ones_like(x), -y, x
-    elif s == 2: rx, ry, rz = x, torch.ones_like(x), y
-    elif s == 3: rx, ry, rz = x, -torch.ones_like(x), -y
-    elif s == 4: rx, ry, rz = x, -y, torch.ones_like(x)
-    elif s == 5: rx, ry, rz = -x, -y, -torch.ones_like(x)
-    return torch.stack((rx, ry, rz), dim=-1)
-
 def latlong_to_cubemap(latlong_map, res):
     cubemap = torch.zeros(6, res[0], res[1], latlong_map.shape[-1], dtype=torch.float32, device='cuda')
     for s in range(6):
@@ -172,7 +171,7 @@ def latlong_to_cubemap(latlong_map, res):
         tv = torch.acos(torch.clamp(v[..., 1:2], min=-1, max=1)) / np.pi
         texcoord = torch.cat((tu, tv), dim=-1)
 
-        cubemap[s, ...] = dr.texture(latlong_map[None, ...], texcoord[None, ...], filter_mode='linear')[0]
+        cubemap[s, ...] = sample_latlong(latlong_map, texcoord)
     return cubemap
 
 def cubemap_to_latlong(cubemap, res):
@@ -188,4 +187,4 @@ def cubemap_to_latlong(cubemap, res):
         costheta, 
         -sintheta*cosphi
         ), dim=-1)
-    return dr.texture(cubemap[None, ...], reflvec[None, ...].contiguous(), filter_mode='linear', boundary_mode='cube')[0]
+    return sample_cubemap(cubemap, reflvec)

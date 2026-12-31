@@ -9,7 +9,7 @@ data:
   white_background: false
   selected_frames: [98, 198]
   cameras: [0, 1, 2]
-  extent: 10
+  extent: 10.0
   use_colmap: true
   filter_colmap: true
 
