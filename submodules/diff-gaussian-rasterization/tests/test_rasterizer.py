@@ -252,6 +252,33 @@ class RasterizerTest(unittest.TestCase):
                 check_close(colors.grad, rgb.grad, "color gradient")
                 check_close(opacity.grad, alpha.grad, "opacity gradient")
 
+    def test_divergent_pixel_gradients_across_batches(self):
+        # The footprint is centered at (8, 16), with lane zero outside the cutoff.
+        # The center stops in batch one, while its neighbors reach batch three.
+        n = 513
+        xyz = self.bg.new_tensor([[-16 / 33, 0., 1.]]).repeat(n, 1)
+        cov = self.cov.repeat(n, 1)
+        cov[:, 5] = 0.
+        colors = torch.ones_like(xyz, requires_grad=True)
+        features = xyz.new_ones((n, 1), requires_grad=True)
+        xy = torch.zeros_like(xyz, requires_grad=True)
+        rgb, _, _, _, semantic = self.rasterizer(
+            xyz, xy, xyz.new_full((n, 1), 0.04), colors_precomp=colors,
+            cov3D_precomp=cov, semantics=features,
+        )
+        pixels = [5, 8, 11]
+        (rgb[0, 16, pixels] + semantic[0, 16, pixels]).sum().backward()
+
+        # Each layer contributes alpha times the surviving transmittance.
+        variance = 0.01 * (33 / 2) ** 2 + 0.3
+        alpha = 0.04 * torch.exp(-torch.tensor([9., 0., 9.]) / (2 * variance))
+        before = (1 - alpha) ** torch.arange(n)[:, None]
+        weights = torch.where(before * (1 - alpha) < 1e-4, 0., before * alpha)
+        check_close(colors.grad[:, 0], weights.sum(1), "color gradient")
+        check_close(features.grad[:, 0], weights.sum(1), "semantic gradient")
+        # Opposing gradients within a wave must still count toward densification.
+        self.assertGreater(xy.grad[:, 2].sum().item(), xy.grad[:, 0].abs().sum().item())
+
     def test_sparse_visibility_across_scan_blocks(self):
         # Large runs of zero tile counts must leave the prefix sum unchanged.
         # The last point is the sole entry of the last 256-thread block.

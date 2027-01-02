@@ -467,8 +467,8 @@ renderCUDA(
 
 	// We start from the back. The ID of the last contributing
 	// Gaussian is known from each pixel from the forward.
-	uint32_t contributor = toDo;
 	const int last_contributor = inside ? n_contrib[pix_id] : 0;
+	uint32_t contributor = wave::replayLimit(last_contributor, toDo);
 
 	float accum_rec[C] = { 0 };
 	float dL_dpixel[C];
@@ -519,8 +519,9 @@ renderCUDA(
 		}
 		block.sync();
 
-		// Iterate over Gaussians
-		for (int j = 0; !done && j < min(BLOCK_SIZE, toDo); j++)
+		// Skip whole batches until the wave reaches its last contributing Gaussian.
+		const int first = wave::enabled ? toDo - int(contributor) : 0;
+		for (int j = first; !done && j < min(BLOCK_SIZE, toDo); j++)
 		{
 			// Keep track of current Gaussian ID. Skip, if this one
 			// is behind the last contributor for this pixel.
@@ -542,12 +543,21 @@ renderCUDA(
 				continue;
 
 			T = T / (1.f - alpha);
-			const float dchannel_dcolor = alpha * T;
-			const float dpixel_depth_ddepth = alpha * T;
+			const float weight = alpha * T;
 
-			// Propagate gradients to per-Gaussian colors and keep
-			// gradients w.r.t. alpha (blending factor for a Gaussian/pixel
-			// pair).
+			// Lane zero may have been culled. Batch the wave's fixed-size writes together.
+			const bool writer = wave::isFirst(block.thread_rank());
+			struct Gradient { float* dst; float value; };
+			Gradient grads[C + 8]; // Color, depth, position (3), conic (3), opacity.
+			int count = 0;
+			auto add = [&](float* dst, float value) {
+				if constexpr (wave::enabled)
+					grads[count++] = {dst, wave::sum(value)};
+				else
+					atomicAdd(dst, value);
+			};
+
+			// Accumulate color and opacity gradients.
 			float dL_dopa = 0.0f;
 			const int global_id = collected_id[j];
 			for (int ch = 0; ch < C; ch++)
@@ -559,31 +569,23 @@ renderCUDA(
 
 				const float dL_dchannel = dL_dpixel[ch];
 				dL_dopa += (c - accum_rec[ch]) * dL_dchannel;
-				// Update the gradients w.r.t. color of the Gaussian. 
-				// Atomic, since this pixel is just one of potentially
-				// many that were affected by this Gaussian.
-				atomicAdd(&(dL_dcolors[global_id * C + ch]), dchannel_dcolor * dL_dchannel);
+				add(&dL_dcolors[global_id * C + ch], weight * dL_dchannel);
 			}
-			
-			// Propagate gradients from pixel semantic to opacity
-			// Just replace color with semantic
-			const float dchannel_dsemantic = alpha * T;
+
+			// The semantic channel count is dynamic, so write each sum immediately.
 			for (int ch = 0; ch < S; ch++)
 			{
-				// currently do not backward semantic gradients to alpha ...
-				// comment the code below
-
 				const float s = collected_semantics[ch * BLOCK_SIZE + j];
 				accum_semantic_rec[ch] = last_alpha * last_semantic[ch] + (1.f - last_alpha) * accum_semantic_rec[ch];
 				last_semantic[ch] = s;
 
 				const float dL_dchannel = dL_dpixel_semantic[ch];
 				dL_dopa += (s - accum_semantic_rec[ch]) * dL_dchannel;
-
-				atomicAdd(&(dL_dsemantics[global_id * S + ch]), dchannel_dsemantic * dL_dchannel);
+				const float grad = wave::sum(weight * dL_dchannel);
+				if (writer)
+					wave::atomicAdd(&dL_dsemantics[global_id * S + ch], grad);
 			}
-			
-			
+
 			// Propagate gradients from pixel depth to opacity
 			// Just replace color with depth
 			const float c_d = collected_depths[j];
@@ -591,7 +593,7 @@ renderCUDA(
 			// Update last depth (to be used in the next iteration)
 			last_depth = c_d;
 			dL_dopa += (c_d - accum_depth_rec) * dL_dpixel_depth;
-			atomicAdd(&(dL_ddepths[global_id]), dpixel_depth_ddepth * dL_dpixel_depth);
+			add(&dL_ddepths[global_id], weight * dL_dpixel_depth);
 
 			// Propagate gradients from pixel alpha (weights_sum) to opacity
 			// Just replace color with 1.
@@ -618,21 +620,21 @@ renderCUDA(
 			const float dG_ddelx = -gdx * con_o.x - gdy * con_o.y;
 			const float dG_ddely = -gdy * con_o.z - gdx * con_o.y;
 
-			// Update gradients w.r.t. 2D mean position of the Gaussian
-			atomicAdd(&dL_dmean2D[global_id].x, dL_dG * dG_ddelx * ddelx_dx);
-			atomicAdd(&dL_dmean2D[global_id].y, dL_dG * dG_ddely * ddely_dy);
-			const float abs_dL_dmean2D = abs(dL_dG * dG_ddelx * ddelx_dx) + abs(dL_dG * dG_ddely * ddely_dy);
-			atomicAdd(&dL_dmean2D[global_id].z, abs_dL_dmean2D);
-			//TODO count stats
-			// atomicAdd(&dL_dconic2D[global_id].z, 1.0f);
+			const float dx = dL_dG * dG_ddelx * ddelx_dx;
+			const float dy = dL_dG * dG_ddely * ddely_dy;
+			add(&dL_dmean2D[global_id].x, dx);
+			add(&dL_dmean2D[global_id].y, dy);
+			// Densification needs absolute values before summing across pixels.
+			add(&dL_dmean2D[global_id].z, abs(dx) + abs(dy));
 
-			// Update gradients w.r.t. 2D covariance (2x2 matrix, symmetric)
-			atomicAdd(&dL_dconic2D[global_id].x, -0.5f * gdx * d.x * dL_dG);
-			atomicAdd(&dL_dconic2D[global_id].y, -0.5f * gdx * d.y * dL_dG);
-			atomicAdd(&dL_dconic2D[global_id].w, -0.5f * gdy * d.y * dL_dG);
+			add(&dL_dconic2D[global_id].x, -0.5f * gdx * d.x * dL_dG);
+			add(&dL_dconic2D[global_id].y, -0.5f * gdx * d.y * dL_dG);
+			add(&dL_dconic2D[global_id].w, -0.5f * gdy * d.y * dL_dG);
+			add(&dL_dopacity[global_id], G * dL_dopa);
 
-			// Update gradients w.r.t. opacity of the Gaussian
-			atomicAdd(&(dL_dopacity[global_id]), G * dL_dopa);
+			if (writer)
+				for (int k = 0; k < count; ++k)
+					wave::atomicAdd(grads[k].dst, grads[k].value);
 		}
 	}
 }
@@ -729,7 +731,13 @@ void BACKWARD::render(
 	float* dL_ddepths,
 	float* dL_dsemantics)
 {
+#ifdef DGR_SMALL_SEMANTIC_BUFFER
+	// Limit semantic storage for the common RGB + depth path.
+	auto kernel = S <= 1 ? renderCUDA<NUM_CHANNELS, 1> : renderCUDA<NUM_CHANNELS, NUM_CLASSES>;
+	kernel<<<grid, block>>>(
+#else
 	renderCUDA<NUM_CHANNELS, NUM_CLASSES><<<grid, block>>>(
+#endif
 		ranges,
 		point_list,
 		W, H, S,
