@@ -8,6 +8,8 @@
 #   DATA=/path/to/waymo/training/002 INIT=/path/to/init_model bash script/run_waymo002_quality.sh full
 #   DATA=/path/to/waymo/training/002 INIT=/path/to/init_model bash script/run_waymo002_quality.sh smoke
 #   bash script/run_waymo002_quality.sh eval <RUN_DIR>
+#   Expandable segments default to on for CUDA and ROCm training.
+#   Pass --no-expandable-segments to disable them for full or smoke.
 #
 # Environment:
 #   DATA       Waymo 002 data directory (default: <repo>/data/waymo/training/002)
@@ -73,6 +75,18 @@ common_opts() {
 run_train() {
   local config="$1" variant="$2"
   local stamp run_dir
+  # PyTorch uses the last value, so a flag overrides only this option.
+  local allocator
+  for allocator in PYTORCH_CUDA_ALLOC_CONF PYTORCH_HIP_ALLOC_CONF PYTORCH_ALLOC_CONF; do
+    [[ -v $allocator ]] && break
+  done
+  local conf=${!allocator-}
+  case "${*:3}" in
+    "") [[ $conf == *expandable_segments:* ]] || export "$allocator=${conf:+$conf,}expandable_segments:True" ;;
+    --no-expandable-segments) export "$allocator=${conf:+$conf,}expandable_segments:False" ;;
+    *) echo "Expected [--no-expandable-segments]" >&2; exit 2 ;;
+  esac
+
   stamp="$(date +%Y%m%d-%H%M%S)"
   run_dir="$OUT_ROOT/${stamp}_${variant}"
   mkdir -p "$run_dir/model" "$run_dir/record"
@@ -82,14 +96,18 @@ run_train() {
   echo "RUN_DIR=$run_dir"
 }
 
+if [[ ${1:-} == --no-expandable-segments ]]; then
+  set -- "${2:-full}" "$1" "${@:3}"
+fi
 case "${1:-full}" in
   smoke)
-    run_train "configs/example/s0_waymo002_smoke_1000.yaml" "fork_s0_smoke_1000"
+    run_train "configs/example/s0_waymo002_smoke_1000.yaml" "fork_s0_smoke_1000" "${@:2}"
     ;;
   full)
-    run_train "configs/example/quality_s1_waymo002_sh2_dense30k_50000.yaml" "fork_s1_quality_sh2_dense30k_full50k"
+    run_train "configs/example/quality_s1_waymo002_sh2_dense30k_50000.yaml" "fork_s1_quality_sh2_dense30k_full50k" "${@:2}"
     ;;
   eval)
+    [[ $# == 2 && $2 != --* ]] || { echo "Usage: bash $0 eval <RUN_DIR>" >&2; exit 2; }
     RUN="${2:?usage: bash script/run_waymo002_quality.sh eval <RUN_DIR>}"
     CFG="$RUN/model/configs/config_000000.yaml"
     mapfile -d '' -t opts < <(common_opts "$RUN")
@@ -100,7 +118,7 @@ case "${1:-full}" in
     cat "$RUN/model/results_test.json"
     ;;
   *)
-    echo "usage: bash $0 {smoke|full|eval <RUN_DIR>}" >&2
+    echo "Usage: bash $0 [smoke|full] [--no-expandable-segments] or eval <RUN_DIR>" >&2
     exit 2
     ;;
 esac
